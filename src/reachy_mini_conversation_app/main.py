@@ -43,9 +43,9 @@ def run(
     logger = setup_logger(args.debug)
     logger.info("Starting Reachy Mini Conversation App")
 
+    robot_kwargs = {}
     if robot is None:
         try:
-            robot_kwargs = {}
             if args.robot_name is not None:
                 robot_kwargs["robot_name"] = args.robot_name
 
@@ -69,8 +69,13 @@ def run(
 
     camera_worker, vision_manager = handle_vision_stuff(args, robot)
 
+    def reconnect_robot_for_movement() -> ReachyMini:
+        logger.info("Reinitializing ReachyMini for movement client")
+        return ReachyMini(**robot_kwargs)
+
     movement_manager = MovementManager(
         current_robot=robot,
+        reconnect_factory=reconnect_robot_for_movement,
     )
 
     head_wobbler = HeadWobbler(set_speech_offsets=movement_manager.set_speech_offsets)

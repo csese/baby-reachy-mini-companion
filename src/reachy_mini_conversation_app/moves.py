@@ -36,7 +36,7 @@ import time
 import logging
 import threading
 from queue import Empty, Queue
-from typing import Any, Dict, Tuple
+from typing import Any, Callable, Dict, Tuple
 from collections import deque
 from dataclasses import dataclass
 
@@ -237,9 +237,11 @@ class MovementManager:
     def __init__(
         self,
         current_robot: ReachyMini,
+        reconnect_factory: Callable[[], ReachyMini] | None = None,
     ):
         """Initialize movement manager."""
         self.current_robot = current_robot
+        self._reconnect_factory = reconnect_factory
 
         # Single timing source for durations
         self._now = time.monotonic
@@ -272,6 +274,8 @@ class MovementManager:
         self._last_set_target_err = 0.0
         self._set_target_err_interval = 1.0  # seconds between error logs
         self._set_target_err_suppressed = 0
+        self._last_reconnect_attempt = 0.0
+        self._reconnect_interval = 5.0
 
         # Cross-thread signalling
         self._command_queue: "Queue[Tuple[str, Any]]" = Queue()
@@ -609,9 +613,30 @@ class MovementManager:
                 self._last_set_target_err = now
             else:
                 self._set_target_err_suppressed += 1
+            self._maybe_reconnect_robot(e, now)
         else:
             with self._status_lock:
                 self._last_commanded_pose = clone_full_body_pose((head, antennas, body_yaw))
+
+    def _maybe_reconnect_robot(self, error: Exception, now: float) -> None:
+        """Reconnect the movement SDK client after the daemon drops the connection."""
+        if self._reconnect_factory is None:
+            return
+        if "Lost connection with the server" not in str(error):
+            return
+        if now - self._last_reconnect_attempt < self._reconnect_interval:
+            return
+
+        self._last_reconnect_attempt = now
+        try:
+            try:
+                self.current_robot.client.disconnect()
+            except Exception:
+                pass
+            self.current_robot = self._reconnect_factory()
+            logger.info("Reconnected Reachy Mini movement client")
+        except Exception as reconnect_error:
+            logger.warning("Failed to reconnect Reachy Mini movement client: %s", reconnect_error)
 
     def _update_frequency_stats(
         self,
