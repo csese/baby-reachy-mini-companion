@@ -29,13 +29,14 @@ from reachy_mini_conversation_app.headless_personality_ui import mount_personali
 try:
     # FastAPI is provided by the Reachy Mini Apps runtime
     from fastapi import FastAPI, Request, Response
-    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
     from starlette.staticfiles import StaticFiles
 except Exception:  # pragma: no cover - only loaded when settings_app is used
     FastAPI = object  # type: ignore[misc,assignment]
     Request = object  # type: ignore[misc,assignment]
     FileResponse = object  # type: ignore[misc,assignment]
     JSONResponse = object  # type: ignore[misc,assignment]
+    StreamingResponse = object  # type: ignore[misc,assignment]
     StaticFiles = object  # type: ignore[misc,assignment]
 
 
@@ -72,6 +73,7 @@ class LocalStream:
         self._start_event = threading.Event()
         self._pipeline_state = "configuring"  # "configuring" | "running" | "shutting_down"
         self._mic_device: Optional[int] = None  # SoundDevice index, None = use SDK media
+        self._parent_mode = "idle"
 
         # Register dashboard routes immediately so the UI is available
         # while the robot and pipeline are still initializing.
@@ -175,6 +177,82 @@ class LocalStream:
         "FEATURE_STORY_TIME",
         "FEATURE_SIGNAL_ALERTS",
     )
+
+    _PARENT_MODES = {
+        "idle": {
+            "FEATURE_CRY_DETECTION": False,
+            "FEATURE_AUTO_SOOTHE": False,
+            "FEATURE_DANGER_DETECTION": False,
+            "FEATURE_STORY_TIME": False,
+            "FEATURE_SIGNAL_ALERTS": True,
+        },
+        "monitoring": {
+            "FEATURE_CRY_DETECTION": True,
+            "FEATURE_AUTO_SOOTHE": True,
+            "FEATURE_DANGER_DETECTION": True,
+            "FEATURE_STORY_TIME": True,
+            "FEATURE_SIGNAL_ALERTS": True,
+        },
+        "story": {
+            "FEATURE_CRY_DETECTION": False,
+            "FEATURE_AUTO_SOOTHE": False,
+            "FEATURE_DANGER_DETECTION": False,
+            "FEATURE_STORY_TIME": True,
+            "FEATURE_SIGNAL_ALERTS": True,
+        },
+        "soothing": {
+            "FEATURE_CRY_DETECTION": False,
+            "FEATURE_AUTO_SOOTHE": True,
+            "FEATURE_DANGER_DETECTION": False,
+            "FEATURE_STORY_TIME": True,
+            "FEATURE_SIGNAL_ALERTS": True,
+        },
+    }
+
+    def _feature_state(self) -> dict[str, bool]:
+        return {key: bool(getattr(config, key, False)) for key in self._FEATURE_KEYS}
+
+    def _mode_from_features(self, features: dict[str, bool]) -> str:
+        for mode, expected in self._PARENT_MODES.items():
+            if all(features.get(key) == enabled for key, enabled in expected.items()):
+                return mode
+        return self._parent_mode
+
+    def _camera_worker(self) -> Any | None:
+        deps = getattr(self.handler, "deps", None)
+        return getattr(deps, "camera_worker", None)
+
+    def _control_state(self) -> dict[str, Any]:
+        features = self._feature_state()
+        return {
+            "mode": self._mode_from_features(features),
+            "pipeline_state": self._pipeline_state,
+            "features": features,
+            "signal_configured": bool(config.SIGNAL_USER_PHONE),
+            "camera_available": self._camera_worker() is not None,
+        }
+
+    def _apply_parent_mode(self, mode: str) -> None:
+        for key, enabled in self._PARENT_MODES[mode].items():
+            try:
+                setattr(config, key, enabled)
+            except Exception:
+                pass
+        self._parent_mode = mode
+
+    def _queue_system_event(self, event_text: str) -> bool:
+        loop = self._asyncio_loop
+        if self._pipeline_state != "running" or loop is None or not loop.is_running():
+            return False
+        process_event = getattr(self.handler, "_process_system_event", None)
+        if process_event is None:
+            return False
+        try:
+            asyncio.run_coroutine_threadsafe(process_event(event_text), loop)
+            return True
+        except Exception as e:
+            logger.warning("Failed to queue parent dashboard event: %s", e)
+            return False
 
     def _persist_local_llm_settings(self, settings: dict[str, str]) -> None:
         """Persist local LLM settings to environment, config, and instance .env.
@@ -321,6 +399,111 @@ class LocalStream:
                     "MIC_GAIN": config.MIC_GAIN,
                 }
             )
+
+        # GET /control_state -> parent dashboard state
+        @self._settings_app.get("/control_state")
+        def _get_control_state() -> JSONResponse:
+            return JSONResponse(self._control_state())
+
+        # POST /set_mode -> switch parent dashboard mode
+        @self._settings_app.post("/set_mode")
+        async def _set_mode(request: Request) -> JSONResponse:
+            try:
+                raw = await request.json()
+            except Exception:
+                raw = {}
+            mode = (raw.get("mode") or "").strip().lower()
+            if mode not in self._PARENT_MODES:
+                return JSONResponse({"ok": False, "error": "invalid_mode"}, status_code=400)
+            self._apply_parent_mode(mode)
+            if mode == "idle":
+                self.clear_audio_queue()
+            elif mode == "story":
+                self._queue_system_event("The parent selected story mode. Tell a short, calm bedtime story.")
+            elif mode == "soothing":
+                self._queue_system_event("The parent selected soothing mode. Gently soothe the baby now.")
+            return JSONResponse({"ok": True, **self._control_state()})
+
+        # POST /control_action -> run one-off parent dashboard action
+        @self._settings_app.post("/control_action")
+        async def _control_action(request: Request) -> JSONResponse:
+            try:
+                raw = await request.json()
+            except Exception:
+                raw = {}
+            action = (raw.get("action") or "").strip().lower()
+            if action == "pause":
+                self._apply_parent_mode("idle")
+                self.clear_audio_queue()
+                try:
+                    deps = getattr(self.handler, "deps", None)
+                    movement_manager = getattr(deps, "movement_manager", None)
+                    if movement_manager is not None:
+                        movement_manager.clear_move_queue()
+                except Exception:
+                    pass
+                return JSONResponse({"ok": True, "status": "paused", **self._control_state()})
+
+            if action == "test_alert":
+                if not config.SIGNAL_USER_PHONE:
+                    return JSONResponse({"ok": False, "error": "missing_signal_phone"}, status_code=400)
+                try:
+                    from reachy_mini_conversation_app.input.signal_interface import SignalInterface
+
+                    signal = SignalInterface(config.SIGNAL_USER_PHONE)
+                    sent = await signal.send_message(
+                        "Reachy Mini dashboard test alert: Signal alerts are working.",
+                        config.SIGNAL_USER_PHONE,
+                    )
+                    return JSONResponse({"ok": bool(sent), "status": "sent" if sent else "failed", **self._control_state()})
+                except Exception as e:
+                    logger.warning("Signal dashboard test failed: %s", e)
+                    return JSONResponse({"ok": False, "error": "signal_test_failed"}, status_code=500)
+
+            event_map = {
+                "soothe": "The parent requested manual soothing. Gently soothe the baby now.",
+                "story": "The parent requested a story. Tell a short, calm bedtime story.",
+            }
+            if action in event_map:
+                accepted = self._queue_system_event(event_map[action])
+                return JSONResponse(
+                    {
+                        "ok": accepted,
+                        "status": "accepted" if accepted else "pipeline_not_running",
+                        **self._control_state(),
+                    },
+                    status_code=200 if accepted else 409,
+                )
+            return JSONResponse({"ok": False, "error": "invalid_action"}, status_code=400)
+
+        # GET /video_feed -> MJPEG camera preview for parent dashboard
+        @self._settings_app.get("/video_feed")
+        async def _video_feed() -> StreamingResponse:
+            async def _frames():
+                try:
+                    import cv2
+                except Exception:
+                    logger.warning("OpenCV is required for /video_feed")
+                    return
+
+                while True:
+                    camera_worker = self._camera_worker()
+                    frame = camera_worker.get_latest_frame() if camera_worker is not None else None
+                    if frame is not None:
+                        try:
+                            ok, encoded = cv2.imencode(".jpg", frame)
+                            if ok:
+                                yield (
+                                    b"--frame\r\n"
+                                    b"Content-Type: image/jpeg\r\n\r\n"
+                                    + encoded.tobytes()
+                                    + b"\r\n"
+                                )
+                        except Exception as e:
+                            logger.debug("Failed to encode dashboard camera frame: %s", e)
+                    await asyncio.sleep(0.2)
+
+            return StreamingResponse(_frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 
         # GET /audio_devices -> list available input devices
         @self._settings_app.get("/audio_devices")

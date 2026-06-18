@@ -65,6 +65,39 @@ async function fetchAppState() {
   return { state: "configuring" };
 }
 
+// ---------- Parent Control API ----------
+async function fetchControlState() {
+  try {
+    const url = new URL("/control_state", window.location.origin);
+    url.searchParams.set("_", Date.now().toString());
+    const resp = await fetchWithTimeout(url, {}, 2000);
+    if (resp.ok) return await resp.json();
+  } catch (e) {}
+  return { mode: "idle", pipeline_state: "configuring", features: {}, camera_available: false };
+}
+
+async function setParentMode(mode) {
+  const resp = await fetch("/set_mode", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || "mode_failed");
+  return data;
+}
+
+async function runControlAction(action) {
+  const resp = await fetch("/control_action", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || data.status || "action_failed");
+  return data;
+}
+
 // ---------- Feature Settings API ----------
 async function fetchFeatureSettings() {
   try {
@@ -88,18 +121,32 @@ function getFeatureSettings() {
 }
 
 function applyFeatureSettings(settings) {
-  document.getElementById("feat-cry-detection").checked = settings.FEATURE_CRY_DETECTION !== false;
-  document.getElementById("feat-auto-soothe").checked = settings.FEATURE_AUTO_SOOTHE !== false;
-  document.getElementById("feat-danger-detection").checked = settings.FEATURE_DANGER_DETECTION !== false;
-  document.getElementById("feat-story-time").checked = settings.FEATURE_STORY_TIME !== false;
-  document.getElementById("feat-signal-alerts").checked = settings.FEATURE_SIGNAL_ALERTS !== false;
-  document.getElementById("signal-phone").value = settings.SIGNAL_USER_PHONE || "";
+  if ("FEATURE_CRY_DETECTION" in settings) {
+    document.getElementById("feat-cry-detection").checked = settings.FEATURE_CRY_DETECTION !== false;
+  }
+  if ("FEATURE_AUTO_SOOTHE" in settings) {
+    document.getElementById("feat-auto-soothe").checked = settings.FEATURE_AUTO_SOOTHE !== false;
+  }
+  if ("FEATURE_DANGER_DETECTION" in settings) {
+    document.getElementById("feat-danger-detection").checked = settings.FEATURE_DANGER_DETECTION !== false;
+  }
+  if ("FEATURE_STORY_TIME" in settings) {
+    document.getElementById("feat-story-time").checked = settings.FEATURE_STORY_TIME !== false;
+  }
+  if ("FEATURE_SIGNAL_ALERTS" in settings) {
+    document.getElementById("feat-signal-alerts").checked = settings.FEATURE_SIGNAL_ALERTS !== false;
+  }
+  if ("SIGNAL_USER_PHONE" in settings) {
+    document.getElementById("signal-phone").value = settings.SIGNAL_USER_PHONE || "";
+  }
   // Show/hide phone field
-  show(document.getElementById("signal-phone-row"), settings.FEATURE_SIGNAL_ALERTS !== false);
+  show(document.getElementById("signal-phone-row"), document.getElementById("feat-signal-alerts").checked);
   // Mic gain
-  const gain = settings.MIC_GAIN != null ? settings.MIC_GAIN : 1.0;
-  document.getElementById("mic-gain").value = gain;
-  document.getElementById("mic-gain-value").textContent = gain;
+  if (settings.MIC_GAIN != null) {
+    const gain = settings.MIC_GAIN;
+    document.getElementById("mic-gain").value = gain;
+    document.getElementById("mic-gain-value").textContent = gain;
+  }
 }
 
 // ---------- Personalities API ----------
@@ -226,6 +273,14 @@ async function init() {
   const signalToggle = document.getElementById("feat-signal-alerts");
   const signalPhoneRow = document.getElementById("signal-phone-row");
 
+  // Parent control elements
+  const parentControlPanel = document.getElementById("parent-control-panel");
+  const controlModeChip = document.getElementById("control-mode-chip");
+  const controlStatus = document.getElementById("control-status");
+  const videoStatus = document.getElementById("video-status");
+  const modeButtons = Array.from(document.querySelectorAll(".mode-button"));
+  const actionButtons = Array.from(document.querySelectorAll(".control-action"));
+
   // Personality elements
   const pSelect = document.getElementById("personality-select");
   const pApply = document.getElementById("apply-personality");
@@ -246,6 +301,7 @@ async function init() {
   show(localRunningPanel, false);
   show(featuresPanel, false);
   show(startPanel, false);
+  show(parentControlPanel, false);
 
   // Collapsible panels: click heading to toggle
   document.querySelectorAll(".panel-toggle").forEach((heading) => {
@@ -255,19 +311,81 @@ async function init() {
   });
 
   // -- State transition helpers --
+  function renderControlState(state) {
+    const mode = state.mode || "idle";
+    controlModeChip.textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+    controlModeChip.className = mode === "monitoring" ? "chip chip-ok" : "chip";
+    modeButtons.forEach((button) => {
+      button.classList.toggle("active", button.dataset.mode === mode);
+    });
+    if (state.features) {
+      applyFeatureSettings(state.features);
+    }
+    videoStatus.textContent = state.camera_available ? "Live camera" : "Camera not available";
+    videoStatus.className = "video-status" + (state.camera_available ? "" : " warn");
+  }
+
+  async function refreshControlState() {
+    const state = await fetchControlState();
+    renderControlState(state);
+    return state;
+  }
+
   function showRunningState(model, stt) {
     show(localLlmPanel, false);
-    show(featuresPanel, false);
+    show(featuresPanel, true);
     show(startPanel, false);
     show(localRunningPanel, true);
+    show(parentControlPanel, true);
     localRunningInfo.textContent = `Model: ${model || "—"} | STT: ${stt || "—"}`;
   }
+
+  modeButtons.forEach((button) => {
+    button.addEventListener("click", async () => {
+      controlStatus.textContent = "Changing mode...";
+      controlStatus.className = "status";
+      modeButtons.forEach((b) => { b.disabled = true; });
+      try {
+        const state = await setParentMode(button.dataset.mode);
+        renderControlState(state);
+        controlStatus.textContent = "Mode updated.";
+        controlStatus.className = "status ok";
+      } catch (e) {
+        controlStatus.textContent = "Mode change failed.";
+        controlStatus.className = "status error";
+      } finally {
+        modeButtons.forEach((b) => { b.disabled = false; });
+      }
+    });
+  });
+
+  actionButtons.forEach((button) => {
+    button.addEventListener("click", async () => {
+      controlStatus.textContent = "Sending command...";
+      controlStatus.className = "status";
+      actionButtons.forEach((b) => { b.disabled = true; });
+      try {
+        const state = await runControlAction(button.dataset.action);
+        renderControlState(state);
+        controlStatus.textContent = state.status === "sent" ? "Test alert sent." : "Command accepted.";
+        controlStatus.className = "status ok";
+      } catch (e) {
+        controlStatus.textContent = e.message === "missing_signal_phone" ? "Add a Signal phone number first." : "Command failed.";
+        controlStatus.className = "status error";
+      } finally {
+        actionButtons.forEach((b) => { b.disabled = false; });
+      }
+    });
+  });
 
   // Check if pipeline is already running (e.g., page refresh after start)
   const appState = await fetchAppState();
   if (appState.state === "running") {
     const runSettings = await fetchLocalLlmSettings();
+    const featureSettings = await fetchFeatureSettings();
+    applyFeatureSettings(featureSettings);
     showRunningState(runSettings.LOCAL_LLM_MODEL, runSettings.LOCAL_STT_MODEL);
+    await refreshControlState();
   } else {
     // Show configuration form
     const settings = await fetchLocalLlmSettings();
@@ -379,6 +497,7 @@ async function init() {
           ...getFeatureSettings(),
         });
         showRunningState(llmModelInput.value.trim(), sttModelSelect.value);
+        await refreshControlState();
       } catch (e) {
         localLlmStatus.textContent = "Failed to start. Check your settings and try again.";
         localLlmStatus.className = "status error";
@@ -386,6 +505,12 @@ async function init() {
       }
     });
   }
+
+  setInterval(() => {
+    if (!parentControlPanel.classList.contains("hidden")) {
+      refreshControlState().catch(() => {});
+    }
+  }, 5000);
 
   // Wait until backend routes are ready before rendering personalities UI
   const list = (await waitForPersonalityData()) || { choices: [] };

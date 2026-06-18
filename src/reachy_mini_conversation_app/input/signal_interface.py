@@ -1,9 +1,13 @@
+import base64
+import json
 import os
 import re
 import shutil
 import asyncio
 import logging
 import subprocess
+import urllib.error
+import urllib.request
 from typing import Dict, List, Optional
 
 
@@ -47,9 +51,11 @@ class SignalInterface:
         """
         self.username = username
         self._cli_path: Optional[str] = None
+        self.gateway_url = os.getenv("SIGNAL_GATEWAY_URL", "").strip().rstrip("/")
+        self.gateway_api_key = os.getenv("SIGNAL_GATEWAY_API_KEY", "").strip()
         self.available = self._check_availability()
 
-        if self.available and not self.username:
+        if self.available and not self.username and not self.gateway_url:
             # Try to auto-detect
             try:
                 assert self._cli_path is not None
@@ -64,6 +70,10 @@ class SignalInterface:
                 pass
 
     def _check_availability(self) -> bool:
+        if self.gateway_url and self.gateway_api_key:
+            logger.info("Signal gateway configured at %s", self.gateway_url)
+            return True
+
         self._cli_path = _find_signal_cli()
         if self._cli_path is None:
             logger.warning("signal-cli not found. Signal features will be disabled/mocked.")
@@ -85,6 +95,9 @@ class SignalInterface:
             attachment: Optional path to a file to attach.
 
         """
+        if self.gateway_url and self.gateway_api_key:
+            return await self._send_via_gateway(text, recipient, attachment)
+
         if not self.available or not self.username or not self._cli_path:
             logger.warning(f"[MOCK] Signal send to {recipient}: {text}")
             return True
@@ -119,8 +132,54 @@ class SignalInterface:
             logger.error(f"Signal send error: {e}")
             return False
 
+    async def _send_via_gateway(self, text: str, recipient: str, attachment: Optional[str] = None) -> bool:
+        """Send a Signal message through a private HTTP gateway."""
+        payload: dict[str, str] = {
+            "recipient": recipient,
+            "message": text,
+        }
+        if attachment:
+            try:
+                with open(attachment, "rb") as f:
+                    payload["attachment_base64"] = base64.b64encode(f.read()).decode("ascii")
+                payload["attachment_name"] = os.path.basename(attachment)
+            except Exception as e:
+                logger.error("Failed to read Signal attachment: %s", e)
+                return False
+
+        def _post() -> bool:
+            data = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                f"{self.gateway_url}/send",
+                data=data,
+                headers={
+                    "Authorization": f"Bearer {self.gateway_api_key}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    body = resp.read().decode("utf-8")
+                    if resp.status == 200:
+                        logger.info("Signal gateway sent to %s", recipient)
+                        return True
+                    logger.error("Signal gateway failed with %s: %s", resp.status, body)
+                    return False
+            except urllib.error.HTTPError as e:
+                logger.error("Signal gateway HTTP error %s: %s", e.code, e.read().decode("utf-8", "ignore"))
+                return False
+            except Exception as e:
+                logger.error("Signal gateway error: %s", e)
+                return False
+
+        return await asyncio.to_thread(_post)
+
     async def poll_messages(self) -> List[Dict[str, str]]:
         """Poll for new messages."""
+        if self.gateway_url and self.gateway_api_key:
+            return []
+
         if not self.available or not self.username or not self._cli_path:
             return []
 

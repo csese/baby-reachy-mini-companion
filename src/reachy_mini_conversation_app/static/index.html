@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Reachy Mini Conversation – Settings</title>
+    <title>Baby Reachy Mini Companion - Settings</title>
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
@@ -14,9 +14,9 @@
     </div>
     <div class="container">
       <header class="hero">
-        <div class="pill">Headless control</div>
-        <h1>Reachy Mini Conversation</h1>
-        <p class="subtitle">Configure your AI settings and tweak personalities without the full UI.</p>
+        <div class="pill">Baby companion</div>
+        <h1>Baby Reachy Mini Companion</h1>
+        <p class="subtitle">Monitor crying, trigger soothing behavior, and send private Signal alerts through Tailscale.</p>
       </header>
 
       <!-- Local LLM settings panel -->
@@ -94,12 +94,12 @@
         <div class="panel-heading panel-toggle">
           <div>
             <p class="eyebrow">Baby Companion</p>
-            <h2>Features</h2>
+            <h2>Monitoring & Alerts</h2>
           </div>
           <span class="chip">Configure <span class="chevron"></span></span>
         </div>
         <div class="panel-body">
-        <p class="muted">Enable or disable companion features before starting the pipeline. Some features require external tools &mdash; see hints below.</p>
+        <p class="muted">These are the baby-companion features currently configured for the running robot app.</p>
         <div class="section">
           <div class="section-heading">
             <h3>Safety & Monitoring</h3>
@@ -110,7 +110,7 @@
               <label class="toggle"><input type="checkbox" id="feat-cry-detection" checked /><span class="slider"></span></label>
               <div class="feature-info">
                 <p class="feature-name">Baby Cry Detection</p>
-                <p class="feature-desc">YAMNet audio classifier listens for cries and alerts the LLM.</p>
+                <p class="feature-desc">Audio classifier listens for crying and triggers the companion workflow.</p>
               </div>
             </div>
             <div class="feature-row">
@@ -146,8 +146,8 @@
               <label class="toggle"><input type="checkbox" id="feat-signal-alerts" checked /><span class="slider"></span></label>
               <div class="feature-info">
                 <p class="feature-name">Signal Alerts</p>
-                <p class="feature-desc">Send text messages and photos to your phone via Signal.</p>
-                <p class="feature-req signal-warning">Requires <a href="https://github.com/AsamK/signal-cli" target="_blank">signal-cli</a> installed and registered beforehand. See <a href="https://github.com/pollen-robotics/reachy-mini-conversation-app#signal-integration" target="_blank">README</a> for setup.</p>
+                <p class="feature-desc">Send text and photo alerts to the configured phone through the private Hetzner gateway.</p>
+                <p class="feature-req signal-warning">Signal can run locally or through a private gateway over Tailscale.</p>
               </div>
             </div>
             <div id="signal-phone-row" class="feature-extra hidden">
@@ -170,20 +170,63 @@
       <div id="local-running-panel" class="panel hidden">
         <div class="panel-heading">
           <div>
-            <p class="eyebrow">Local AI</p>
-            <h2>Pipeline Running</h2>
+            <p class="eyebrow">Baby Companion</p>
+            <h2>Monitoring Running</h2>
           </div>
           <span class="chip chip-ok">Running</span>
         </div>
-        <p class="muted">The local AI pipeline is running. You can manage personalities below.</p>
+        <p class="muted">Cry detection, soothing behavior, and Signal alerts are active with the current feature settings below.</p>
         <p class="status" id="local-running-info"></p>
+      </div>
+
+      <div id="parent-control-panel" class="panel hidden">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Parent Control</p>
+            <h2>Robot Dashboard</h2>
+          </div>
+          <span id="control-mode-chip" class="chip">Idle</span>
+        </div>
+        <div class="control-layout">
+          <div class="video-frame">
+            <img id="video-feed" alt="Reachy Mini camera feed" src="/video_feed" />
+            <p id="video-status" class="video-status">Live camera</p>
+          </div>
+          <div class="control-column">
+            <div class="section compact-section">
+              <div class="section-heading">
+                <h3>Mode</h3>
+                <p class="muted small">Choose what the robot should do now.</p>
+              </div>
+              <div class="mode-grid">
+                <button class="ghost mode-button" data-mode="idle">Idle</button>
+                <button class="ghost mode-button" data-mode="monitoring">Monitor</button>
+                <button class="ghost mode-button" data-mode="story">Story</button>
+                <button class="ghost mode-button" data-mode="soothing">Soothe</button>
+              </div>
+            </div>
+            <div class="section compact-section">
+              <div class="section-heading">
+                <h3>Actions</h3>
+                <p class="muted small">Manual one-off controls.</p>
+              </div>
+              <div class="action-grid">
+                <button class="ghost control-action" data-action="pause">Pause</button>
+                <button class="ghost control-action" data-action="soothe">Soothe now</button>
+                <button class="ghost control-action" data-action="story">Tell story</button>
+                <button class="ghost control-action" data-action="test_alert">Test alert</button>
+              </div>
+              <p id="control-status" class="status"></p>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div id="personality-panel" class="panel collapsible collapsed hidden">
         <div class="panel-heading panel-toggle">
           <div>
             <p class="eyebrow">Profiles</p>
-            <h2>Personality studio</h2>
+            <h2>Companion Personality</h2>
           </div>
           <span class="chip">Live <span class="chevron"></span></span>
         </div>

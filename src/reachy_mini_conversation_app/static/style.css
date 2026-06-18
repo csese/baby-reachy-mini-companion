@@ -72,7 +72,7 @@ body {
 .hero h1 {
   margin: 6px 0 6px;
   font-size: 32px;
-  letter-spacing: -0.4px;
+  letter-spacing: 0;
 }
 .subtitle {
   margin: 0;
@@ -300,7 +300,7 @@ button.ghost:hover { border-color: rgba(94, 240, 193, 0.4); }
 .section-heading h3 {
   margin: 6px 0;
   font-size: 16px;
-  letter-spacing: -0.1px;
+  letter-spacing: 0;
 }
 .section-heading .small {
   margin: 0;
@@ -401,6 +401,70 @@ button.ghost:hover { border-color: rgba(94, 240, 193, 0.4); }
   font-weight: 500;
 }
 
+/* Parent control dashboard */
+.control-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.1fr) minmax(280px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 14px;
+}
+.video-frame {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #030712;
+}
+.video-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.video-status {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(3, 7, 18, 0.78);
+  border: 1px solid var(--border);
+  color: var(--ok);
+  font-size: 12px;
+}
+.video-status.warn { color: var(--warn); }
+.control-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.compact-section {
+  margin-top: 0;
+}
+.mode-grid,
+.action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.mode-button,
+.control-action {
+  width: 100%;
+  min-height: 42px;
+  margin: 0;
+  white-space: normal;
+}
+.mode-button.active {
+  color: #031022;
+  background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  box-shadow: 0 10px 30px rgba(69, 196, 255, 0.2);
+}
+
 /* Collapsible panels */
 .collapsible .panel-toggle { cursor: pointer; user-select: none; }
 .collapsible .panel-toggle:hover { opacity: 0.85; }
@@ -425,6 +489,9 @@ button.ghost:hover { border-color: rgba(94, 240, 193, 0.4); }
   .hero h1 { font-size: 26px; }
   .row { grid-template-columns: 1fr; }
   #personality-panel .row:first-of-type { grid-template-columns: 1fr; }
+  .control-layout { grid-template-columns: 1fr; }
+  .mode-grid,
+  .action-grid { grid-template-columns: 1fr 1fr; }
   button { width: 100%; justify-content: center; }
   .actions { flex-direction: column; align-items: flex-start; }
 }
