@@ -240,6 +240,25 @@ class LocalStream:
                 pass
         self._parent_mode = mode
 
+    def _queue_soothing_motion(self, duration_seconds: int = 12) -> bool:
+        """Queue gentle soothing motion without waiting on LLM or TTS."""
+        try:
+            from reachy_mini_conversation_app.dance_emotion_moves import DanceQueueMove
+
+            deps = getattr(self.handler, "deps", None)
+            movement_manager = getattr(deps, "movement_manager", None)
+            if movement_manager is None:
+                return False
+
+            moves = ("side_to_side_sway", "pendulum_swing")
+            count = max(1, duration_seconds // 3)
+            for i in range(count):
+                movement_manager.queue_move(DanceQueueMove(moves[i % len(moves)]))
+            return True
+        except Exception as e:
+            logger.warning("Failed to queue soothing motion: %s", e)
+            return False
+
     def _queue_system_event(self, event_text: str) -> bool:
         loop = self._asyncio_loop
         if self._pipeline_state != "running" or loop is None or not loop.is_running():
@@ -421,7 +440,7 @@ class LocalStream:
             elif mode == "story":
                 self._queue_system_event("The parent selected story mode. Tell a short, calm bedtime story.")
             elif mode == "soothing":
-                self._queue_system_event("The parent selected soothing mode. Gently soothe the baby now.")
+                self._queue_soothing_motion()
             return JSONResponse({"ok": True, **self._control_state()})
 
         # POST /control_action -> run one-off parent dashboard action
@@ -460,8 +479,18 @@ class LocalStream:
                     logger.warning("Signal dashboard test failed: %s", e)
                     return JSONResponse({"ok": False, "error": "signal_test_failed"}, status_code=500)
 
+            if action == "soothe":
+                queued = self._queue_soothing_motion()
+                return JSONResponse(
+                    {
+                        "ok": queued,
+                        "status": "motion_started" if queued else "motion_unavailable",
+                        **self._control_state(),
+                    },
+                    status_code=200 if queued else 409,
+                )
+
             event_map = {
-                "soothe": "The parent requested manual soothing. Gently soothe the baby now.",
                 "story": "The parent requested a story. Tell a short, calm bedtime story.",
             }
             if action in event_map:
