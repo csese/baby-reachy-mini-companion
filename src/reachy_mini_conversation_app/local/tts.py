@@ -1,6 +1,9 @@
 import asyncio
 import logging
+import os
+from pathlib import Path
 from typing import Tuple
+from urllib.request import urlretrieve
 
 import numpy as np
 from kokoro_onnx import Kokoro
@@ -9,10 +12,13 @@ from kokoro_onnx import Kokoro
 logger = logging.getLogger(__name__)
 
 
+KOKORO_RELEASE_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+
+
 class LocalTTS:
     """Wrapper for Kokoro-ONNX TTS."""
 
-    def __init__(self, model_path: str = "kokoro-v0_19.onnx", voices_path: str = "voices.npz"):
+    def __init__(self, model_path: str = "kokoro-v1.0.int8.onnx", voices_path: str = "voices-v1.0.bin"):
         """Initialize the TTS engine."""
         self.model_path = model_path
         self.voices_path = voices_path
@@ -21,49 +27,37 @@ class LocalTTS:
 
     def _init_model(self):
         try:
-            import os
-
-            logger.info("TTS init v2 — auto-download voices enabled")
-
-            from huggingface_hub import hf_hub_download
-
-            # v0.19 files were removed from main, pin to last commit with them
-            revision = "e9d173129d407bf1378c402aba163de4dde2615e"
+            logger.info("TTS init v3 - Kokoro v1.0 auto-download enabled")
 
             if not os.path.exists(self.model_path):
                 logger.info(f"Downloading Kokoro model to {self.model_path}...")
-                self.model_path = hf_hub_download(
-                    repo_id="hexgrad/Kokoro-82M",
-                    filename="kokoro-v0_19.onnx",
-                    local_dir=".",
-                    revision=revision,
-                )
+                self._download_release_asset(Path(self.model_path).name, self.model_path)
 
             if not os.path.exists(self.voices_path):
                 logger.info(f"Downloading Kokoro voices to {self.voices_path}...")
-                self._download_and_convert_voices()
+                self._download_release_asset(Path(self.voices_path).name, self.voices_path)
+                self._verify_voices()
 
             self.kokoro = Kokoro(self.model_path, self.voices_path)
             logger.info(f"Kokoro TTS loaded from {self.model_path}")
         except Exception as e:
             logger.error(f"Failed to load Kokoro TTS: {e}")
-            logger.warning("Ensure kokoro-v0_19.onnx and voices.npz are present!")
+            logger.warning("Ensure kokoro-v1.0.int8.onnx and voices-v1.0.bin are present!")
 
-    def _download_and_convert_voices(self) -> None:
-        """Download voices-v1.0.bin (already npz format) and save as voices.npz."""
-        from urllib.request import urlretrieve
-
-        url = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
-
+    def _download_release_asset(self, filename: str, destination: str) -> None:
+        """Download a Kokoro release asset."""
+        url = f"{KOKORO_RELEASE_BASE}/{filename}"
         try:
             logger.info(f"Downloading {url} ...")
-            urlretrieve(url, self.voices_path)
-            # Verify it loads as npz
-            data = np.load(self.voices_path)
-            logger.info(f"Downloaded voices.npz with {len(data.files)} voices")
+            urlretrieve(url, destination)
         except Exception as e:
-            logger.error(f"Failed to download voices: {e}")
+            logger.error(f"Failed to download Kokoro asset {filename}: {e}")
             raise
+
+    def _verify_voices(self) -> None:
+        """Verify voices-v1.0.bin loads as an npz voice bundle."""
+        data = np.load(self.voices_path)
+        logger.info(f"Downloaded Kokoro voices with {len(data.files)} voices")
 
     async def synthesize(self, text: str, voice: str = "af_sarah", speed: float = 1.0) -> Tuple[int, np.ndarray]:
         """Synthesize text to audio. Returns (sample_rate, audio_float32)."""
