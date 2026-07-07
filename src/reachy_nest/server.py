@@ -11,6 +11,7 @@ import time
 import asyncio
 import logging
 from typing import Any
+from pathlib import Path
 
 from fastapi import Header, FastAPI, Request, Response, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -373,6 +374,20 @@ def create_server(nest: NestApp) -> FastAPI:
         await nest.player.play_samples(samples, rate)
         nest.event_log.record("talkback", duration_s=duration)
         return {"ok": True, "duration_s": round(duration, 2)}
+
+    # --- phone PWA (served same-origin so no CORS setup is needed on LAN) ---
+
+    pwa_dist = Path(__file__).resolve().parents[2] / "apps" / "phone-pwa" / "dist"
+    if pwa_dist.is_dir():
+        from fastapi.staticfiles import StaticFiles
+
+        api.mount("/app", StaticFiles(directory=str(pwa_dist), html=True), name="pwa")
+
+        @api.get("/")
+        async def root() -> Response:
+            return Response(status_code=307, headers={"Location": "/app/"})
+
+        _root = root
 
     # Silence unused-variable warnings for route functions.
     _ = (
