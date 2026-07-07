@@ -3,55 +3,42 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "reachy_mini_conversation_app"
-version = "0.2.2"
-authors = [{ name = "Pollen Robotics", email = "contact@pollen-robotics.com" }]
-description = ""
+name = "reachy_nest"
+version = "1.0.0"
+authors = [{ name = "Charles Sese" }]
+description = "Parent-controlled, local-first monitoring and companion system for Reachy Mini"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    #Media
-    "aiortc>=1.13.0",
-    "fastrtc>=0.0.34",
-    "gradio==5.50.1.dev1",
-    "huggingface-hub==1.3.0",
-    "opencv-python>=4.12.0.88",
-
-    #Environment variables
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "numpy",
     "python-dotenv",
-
-    #OpenAI
-    "openai>=2.1",
-
-    #Reachy mini
-    "reachy_mini_dances_library",
-    "reachy_mini_toolbox",
-    "reachy-mini >= 1.2.11",
-    "eclipse-zenoh~=1.7.0",
-    "gradio_client>=1.13.3",
-
-    #Required at import time by camera_worker and console
-    "scipy",
-
-    #Local AI pipeline (STT/TTS/VAD)
-    "torch>=2.4.0",
-    "silero-vad",
-    "faster-whisper",
-    "kokoro-onnx",
-    "soundfile",
-
-    #Vision (YOLO danger detection)
-    "ultralytics",
 ]
 
 [project.optional-dependencies]
-reachy_mini_wireless = [
-  "PyGObject>=3.42.2,<=3.46.0",
-  "gst-signalling>=1.1.2",
+# Local AI pipeline (cry detection, TTS, STT, child-safe LLM)
+ai = [
+    "onnxruntime<1.24",
+    "requests",
+    "kokoro-onnx",
+    "faster-whisper",
+    "openai>=2.1",
+    "soundfile",
 ]
-local = [
-  "reachy_mini_conversation_app[reachy_mini_wireless]",
+# Hardware I/O on the machine driving the robot
+hardware = [
+    "opencv-python>=4.12.0.88",
+    "sounddevice",
 ]
+# Reachy Mini SDK (only needed for direct SDK control; the default backend
+# drives the local reachy daemon HTTP API instead)
+robot = [
+    "reachy-mini>=1.2.11",
+    "eclipse-zenoh~=1.7.0",
+]
+all = ["reachy_nest[ai,hardware,robot]"]
 
 [dependency-groups]
 dev = [
@@ -60,15 +47,10 @@ dev = [
   "ruff==0.12.0",
   "mypy==1.18.2",
   "pre-commit",
-  "types-requests",
-  "python-semantic-release>=10.5.3",
 ]
 
 [project.scripts]
-reachy-mini-conversation-app = "reachy_mini_conversation_app.main:main"
-
-[project.entry-points."reachy_mini_apps"]
-baby-reachy-mini-companion = "reachy_mini_conversation_app.main:ReachyMiniConversationApp"
+reachy-nest = "reachy_nest.main:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -77,43 +59,19 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-reachy_mini_conversation_app = [
-  "images/*",
-  "static/*",
-  ".env.example",
-  "demos/**/*.txt",
-  "prompts_library/*.txt",
-  "profiles/**/*.txt",
-  "prompts/**/*.txt",
-]
-
 [tool.ruff]
 line-length = 119
-exclude = [".venv", "dist", "build", "**/__pycache__", "*.egg-info", ".mypy_cache", ".pytest_cache", "cloned_repo*"]
+exclude = [".venv", "dist", "build", "**/__pycache__", "*.egg-info", ".mypy_cache", ".pytest_cache", "legacy", "apps", "infra"]
 
 [tool.ruff.lint]
-select = [
-  "E",   # pycodestyle errors
-  "F",   # pyflakes
-  "W",   # pycodestyle warnings
-  "I",   # isort
-  "C4",  # flake8-comprehensions
-  "D",   # pydocstyle
-]
-ignore = [
-  "E501",  # handled by formatter
-  "D100",  # ignore missing module docstrings
-  "D203",  # blank line before class docstring (conflicts with D211)
-  "D213",  # summary on second line (conflicts with D212)
-]
+select = ["E", "F", "W", "I", "C4", "D"]
+ignore = ["E501", "D100", "D203", "D213", "D401"]
 
 [tool.ruff.lint.isort]
 length-sort = true
 lines-after-imports = 2
 no-lines-before = ["standard-library", "local-folder"]
-known-local-folder = ["reachy_mini_conversation_app"]
-known-first-party = ["reachy_mini", "reachy_mini_dances_library", "reachy_mini_toolbox"]
+known-local-folder = ["reachy_nest"]
 split-on-trailing-comma = true
 
 [tool.ruff.format]
@@ -122,17 +80,14 @@ indent-style = "space"
 skip-magic-trailing-comma = false
 line-ending = "auto"
 
-[tool.uv]
-# Cap onnxruntime to versions that still support Python 3.10
-constraint-dependencies = ["onnxruntime<1.24"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.10"
 files = ["src/"]
 ignore_missing_imports = true
 show_error_codes = true
-warn_unused_ignores = true
+warn_unused_ignores = false
 check_untyped_defs = true
